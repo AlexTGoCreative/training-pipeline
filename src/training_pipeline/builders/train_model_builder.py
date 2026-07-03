@@ -2,17 +2,20 @@
 Train Model Builder
 
 Fluent builder for the ``train_model.py`` processing script config.
-Trains a tree-ensemble classifier with hyperparameters tuned by Optuna.
+Trains the final tree-ensemble model using hyperparameters produced by an
+upstream :class:`~training_pipeline.builders.HPTuningBuilder` /
+:class:`~training_pipeline.builders.HPTuningWarmStartBuilder` step — this
+step does not tune and does not evaluate on the test set (see
+:class:`~training_pipeline.builders.EvalModelBuilder`).
 
 Usage::
 
     config = (
         TrainModelBuilder()
         .s3_input_data("s3://bucket/features/")
+        .s3_params("s3://bucket/hp_tuning_warm_start_output/best_params.json")
         .model_type("xgboost")
         .label_type("soft")          # "binary", "multiclass", or "soft"
-        .n_trials(100)
-        .cv_folds(5)
         .build()
     )
 
@@ -31,10 +34,9 @@ class TrainModelBuilder(ConfigBuilder):
 
     def __init__(self) -> None:
         self._s3_input_data: List[str] = []
+        self._s3_params: str = ""
         self._model_type: str = "xgboost"
         self._label_type: str = "binary"
-        self._n_trials: int = 50
-        self._cv_folds: int = 5
         self._test_size: float = 0.2
         self._val_size: float = 0.1
         self._random_state: int = 42
@@ -46,6 +48,12 @@ class TrainModelBuilder(ConfigBuilder):
     def s3_input_data(self, *paths: str) -> TrainModelBuilder:
         """S3 path(s) to input parquet files."""
         self._s3_input_data = list(paths)
+        return self
+
+    def s3_params(self, path: str) -> TrainModelBuilder:
+        """S3 path to the ``best_params.json`` to train with (from an
+        upstream HPTuning / HPTuningWarmStart step)."""
+        self._s3_params = path
         return self
 
     # ------------------------------------------------------------------
@@ -68,18 +76,10 @@ class TrainModelBuilder(ConfigBuilder):
         self._label_type = value
         return self
 
-    def n_trials(self, value: int) -> TrainModelBuilder:
-        """Number of hyperparameter tuning trials (default 50)."""
-        self._n_trials = value
-        return self
-
-    def cv_folds(self, value: int) -> TrainModelBuilder:
-        """Number of cross-validation folds (default 5)."""
-        self._cv_folds = value
-        return self
-
     def test_size(self, value: float) -> TrainModelBuilder:
-        """Proportion of data for the test set (default 0.2)."""
+        """Proportion of data for the test set (default 0.2). Must match
+        the value used by the HPTuning step(s) so the same held-out test
+        partition is reproduced deterministically."""
         self._test_size = value
         return self
 
@@ -89,6 +89,7 @@ class TrainModelBuilder(ConfigBuilder):
         return self
 
     def random_state(self, value: int) -> TrainModelBuilder:
-        """Random seed for reproducibility (default 42)."""
+        """Random seed for reproducibility (default 42). Must match the
+        value used by the HPTuning step(s)."""
         self._random_state = value
         return self

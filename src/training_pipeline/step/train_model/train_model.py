@@ -1,28 +1,30 @@
 """
-Random Forest Model Training Script with Hyperparameter Tuning
+Model Training Script for SageMaker Pipeline
 
-Trains a tree-ensemble classifier with automated hyperparameter
-optimization via Optuna.  Supports: xgboost, random_forest,
-extra_trees, gradient_boosting.
+Trains the final tree-ensemble model using hyperparameters produced by an
+upstream :mod:`step.hp_tuning` / :mod:`step.hp_tuning_warm_start` step
+(passed in via ``s3_params``). This step does **not** tune and does **not**
+touch the held-out test set — evaluation happens in :mod:`step.eval_model`
+so a model can be re-evaluated (or re-exported/re-explained) without
+re-training.
 """
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
+from common.s3 import download_from_s3
 from step.train_model.data import load_data, prepare_data
-from step.train_model.tuning import tune_hyperparameters
-from step.train_model.evaluation import evaluate_model
-from step.train_model.outputs import save_outputs
-from step.train_model.models import SUPPORTED_MODELS, get_model_config
+from step.train_model.outputs import save_model_outputs
+from step.train_model.models import get_model_config
 
 
 def main(config: dict, output_dir: str, logger: logging.Logger) -> None:
     s3_input_data = config["s3_input_data"]
+    s3_params = config["s3_params"]
     model_type = config.get("model_type", "xgboost")
     label_type = config.get("label_type", "binary")
-    n_trials = config.get("n_trials", 50)
-    cv_folds = config.get("cv_folds", 5)
     test_size = config.get("test_size", 0.2)
     val_size = config.get("val_size", 0.1)
     random_state = config.get("random_state", 42)
@@ -32,7 +34,16 @@ def main(config: dict, output_dir: str, logger: logging.Logger) -> None:
     try:
         logger.info("=" * 80)
         logger.info(f"Training: {model_type} (label_type={label_type})")
+        logger.info(f"  Params from: {s3_params}")
         logger.info("=" * 80)
+
+        tmp = Path("/tmp/train_model_params")
+        tmp.mkdir(parents=True, exist_ok=True)
+        local_params = tmp / "best_params.json"
+        download_from_s3(s3_params, str(local_params))
+        with open(local_params) as f:
+            params = json.load(f)
+        params.pop("model_type", None)
 
         df = load_data(",".join(s3_input_data))
 
@@ -40,19 +51,9 @@ def main(config: dict, output_dir: str, logger: logging.Logger) -> None:
             df, test_size, val_size, random_state, label_type,
         )
 
-        best_params, tuning_history, study = tune_hyperparameters(
-            X_train, y_train, model_type,
-            n_trials, cv_folds, random_state, label_type,
-        )
+        model = model_config.train(X_train, y_train, X_val, y_val, params)
 
-        model = model_config.train(X_train, y_train, X_val, y_val, best_params)
-
-        test_results = evaluate_model(model, X_test, y_test, model_type, label_type)
-
-        save_outputs(
-            model, model_type, best_params, tuning_history,
-            test_results, feature_names, study, output_dir, label_type,
-        )
+        save_model_outputs(model, model_type, params, feature_names, output_dir)
 
         logger.info("=" * 80)
         logger.info("Training completed successfully!")

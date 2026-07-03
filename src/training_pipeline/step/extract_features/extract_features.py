@@ -147,6 +147,8 @@ def process_label(
     logger.info(f"SAVING RESULTS FOR '{label_name}'")
     logger.info(f"{'='*80}")
 
+    total_samples = len(feature_builder.data)
+
     output_path = os.path.join(label_output_dir, "features")
     feature_builder.export(output_path)
 
@@ -155,7 +157,7 @@ def process_label(
         "instance_index": instance_index,
         "label_name": label_name,
         "label_value": label_value,
-        "total_samples": len(feature_builder.features) if hasattr(feature_builder, 'features') else 0,
+        "total_samples": total_samples,
     }
     metadata_path = os.path.join(label_output_dir, "metadata.json")
     with open(metadata_path, 'w') as f:
